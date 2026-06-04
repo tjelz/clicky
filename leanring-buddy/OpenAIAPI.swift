@@ -16,34 +16,8 @@ class OpenAIAPI {
         self.apiKey = apiKey
         self.apiURL = URL(string: "https://api.openai.com/v1/chat/completions")!
         self.model = model
-
-        // Use .default instead of .ephemeral so TLS session tickets are cached.
-        // Ephemeral sessions do a full TLS handshake on every request, which causes
-        // transient -1200 (errSSLPeerHandshakeFail) errors with large image payloads.
-        // Disable URL/cookie caching to avoid storing responses or credentials on disk.
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 120
-        config.timeoutIntervalForResource = 300
-        config.waitsForConnectivity = true
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        self.session = URLSession(configuration: config)
-
-        // Fire a lightweight HEAD request in the background to pre-establish the TLS
-        // connection. This caches the TLS session ticket so the first real API call
-        // (which carries a large image payload) doesn't need a cold TLS handshake.
-        warmUpTLSConnection()
-    }
-
-    /// Sends a no-op HEAD request to the API host to establish and cache a TLS session.
-    /// Failures are silently ignored — this is purely an optimization.
-    private func warmUpTLSConnection() {
-        var warmupRequest = URLRequest(url: apiURL)
-        warmupRequest.httpMethod = "HEAD"
-        warmupRequest.timeoutInterval = 10
-        session.dataTask(with: warmupRequest) { _, _, _ in
-            // Response doesn't matter — the TLS handshake is the goal
-        }.resume()
+        self.session = APISessionUtilities.makeAPIURLSession()
+        APISessionUtilities.warmUpTLSConnection(for: apiURL, using: session)
     }
 
     /// Send a vision request to OpenAI with one or more labeled images.
@@ -113,15 +87,7 @@ class OpenAIAPI {
         // Send request
         let (data, response) = try await session.data(for: request)
 
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
-            let responseString = String(data: data, encoding: .utf8) ?? "Unknown error"
-            throw NSError(
-                domain: "OpenAIAPI",
-                code: (response as? HTTPURLResponse)?.statusCode ?? -1,
-                userInfo: [NSLocalizedDescriptionKey: "API Error: \(responseString)"]
-            )
-        }
+        try APISessionUtilities.validateHTTPResponse(response, data: data, errorDomain: "OpenAIAPI")
 
         // Parse response
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]

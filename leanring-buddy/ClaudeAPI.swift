@@ -17,22 +17,7 @@ class ClaudeAPI {
     init(proxyURL: String, model: String = "claude-sonnet-4-6") {
         self.apiURL = URL(string: proxyURL)!
         self.model = model
-
-        // Use .default instead of .ephemeral so TLS session tickets are cached.
-        // Ephemeral sessions do a full TLS handshake on every request, which causes
-        // transient -1200 (errSSLPeerHandshakeFail) errors with large image payloads.
-        // Disable URL/cookie caching to avoid storing responses or credentials on disk.
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 120
-        config.timeoutIntervalForResource = 300
-        config.waitsForConnectivity = true
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        self.session = URLSession(configuration: config)
-
-        // Fire a lightweight HEAD request in the background to pre-establish the TLS
-        // connection. This caches the TLS session ticket so the first real API call
-        // (which carries a large image payload) doesn't need a cold TLS handshake.
+        self.session = APISessionUtilities.makeAPIURLSession()
         warmUpTLSConnectionIfNeeded()
     }
 
@@ -61,8 +46,7 @@ class ClaudeAPI {
         return "image/jpeg"
     }
 
-    /// Sends a no-op HEAD request to the API host to establish and cache a TLS session.
-    /// Failures are silently ignored — this is purely an optimization.
+    /// Ensures TLS warmup fires at most once across all ClaudeAPI instances.
     private func warmUpTLSConnectionIfNeeded() {
         Self.tlsWarmupLock.lock()
         let shouldStartTLSWarmup = !Self.hasStartedTLSWarmup
@@ -72,27 +56,7 @@ class ClaudeAPI {
         Self.tlsWarmupLock.unlock()
 
         guard shouldStartTLSWarmup else { return }
-
-        guard var warmupURLComponents = URLComponents(url: apiURL, resolvingAgainstBaseURL: false) else {
-            return
-        }
-
-        // The TLS session ticket is host-scoped, so warming the root host is enough.
-        // Hitting the host instead of `/v1/messages` avoids extra endpoint-specific noise.
-        warmupURLComponents.path = "/"
-        warmupURLComponents.query = nil
-        warmupURLComponents.fragment = nil
-
-        guard let warmupURL = warmupURLComponents.url else {
-            return
-        }
-
-        var warmupRequest = URLRequest(url: warmupURL)
-        warmupRequest.httpMethod = "HEAD"
-        warmupRequest.timeoutInterval = 10
-        session.dataTask(with: warmupRequest) { _, _, _ in
-            // Response doesn't matter — the TLS handshake is the goal
-        }.resume()
+        APISessionUtilities.warmUpTLSConnection(for: apiURL, using: session)
     }
 
     /// Send a vision request to Claude with streaming.
@@ -264,15 +228,7 @@ class ClaudeAPI {
 
         let (data, response) = try await session.data(for: request)
 
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
-            let responseString = String(data: data, encoding: .utf8) ?? "Unknown error"
-            throw NSError(
-                domain: "ClaudeAPI",
-                code: (response as? HTTPURLResponse)?.statusCode ?? -1,
-                userInfo: [NSLocalizedDescriptionKey: "API Error: \(responseString)"]
-            )
-        }
+        try APISessionUtilities.validateHTTPResponse(response, data: data, errorDomain: "ClaudeAPI")
 
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let content = json?["content"] as? [[String: Any]],

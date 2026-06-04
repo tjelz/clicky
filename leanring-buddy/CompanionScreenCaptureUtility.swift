@@ -19,6 +19,31 @@ struct CompanionScreenCapture {
     let displayFrame: CGRect
     let screenshotWidthInPixels: Int
     let screenshotHeightInPixels: Int
+
+    /// Converts a pixel coordinate from Claude's screenshot coordinate space
+    /// (top-left origin) to AppKit global screen coordinates (bottom-left origin).
+    /// Clamps the input to the screenshot bounds, scales from screenshot pixels
+    /// to display points, flips Y for AppKit, then offsets by the display's
+    /// global position.
+    func convertScreenshotCoordinateToGlobalAppKitPoint(screenshotPixelCoordinate: CGPoint) -> CGPoint {
+        let screenshotWidth = CGFloat(screenshotWidthInPixels)
+        let screenshotHeight = CGFloat(screenshotHeightInPixels)
+        let displayWidth = CGFloat(displayWidthInPoints)
+        let displayHeight = CGFloat(displayHeightInPoints)
+
+        let clampedX = max(0, min(screenshotPixelCoordinate.x, screenshotWidth))
+        let clampedY = max(0, min(screenshotPixelCoordinate.y, screenshotHeight))
+
+        let displayLocalX = clampedX * (displayWidth / screenshotWidth)
+        let displayLocalY = clampedY * (displayHeight / screenshotHeight)
+
+        let appKitY = displayHeight - displayLocalY
+
+        return CGPoint(
+            x: displayLocalX + displayFrame.origin.x,
+            y: appKitY + displayFrame.origin.y
+        )
+    }
 }
 
 @MainActor

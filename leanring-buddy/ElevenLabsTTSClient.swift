@@ -21,11 +21,10 @@ final class ElevenLabsTTSClient {
 
     init(proxyURL: String) {
         self.proxyURL = URL(string: proxyURL)!
-
-        let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 60
-        self.session = URLSession(configuration: configuration)
+        self.session = APISessionUtilities.makeAPIURLSession(
+            requestTimeoutSeconds: 30,
+            resourceTimeoutSeconds: 60
+        )
     }
 
     /// Sends `text` to ElevenLabs TTS and plays the resulting audio.
@@ -49,16 +48,7 @@ final class ElevenLabsTTSClient {
 
         let (data, response) = try await session.data(for: request)
 
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw NSError(domain: "ElevenLabsTTS", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "Invalid response"])
-        }
-
-        guard (200...299).contains(httpResponse.statusCode) else {
-            let errorBody = String(data: data, encoding: .utf8) ?? "Unknown error"
-            throw NSError(domain: "ElevenLabsTTS", code: httpResponse.statusCode,
-                          userInfo: [NSLocalizedDescriptionKey: "TTS API error (\(httpResponse.statusCode)): \(errorBody)"])
-        }
+        try APISessionUtilities.validateHTTPResponse(response, data: data, errorDomain: "ElevenLabsTTS")
 
         try Task.checkCancellation()
 
