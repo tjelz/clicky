@@ -172,6 +172,16 @@ struct BlueCursorView: View {
 
     private let fullWelcomeMessage = "hey! i'm clicky"
 
+    /// Mission card stays visible during processing, responding, and idle between turns.
+    private var shouldShowAdventureMissionCard: Bool {
+        switch companionManager.voiceState {
+        case .idle, .processing, .responding:
+            return true
+        case .listening:
+            return false
+        }
+    }
+
     private let navigationPointerPhrases = [
         "right here!",
         "this one!",
@@ -256,6 +266,24 @@ struct BlueCursorView: View {
                     .onPreferenceChange(SizePreferenceKey.self) { newSize in
                         bubbleSize = newSize
                     }
+            }
+
+            // Adventure mission card — structured steps while a mission is active.
+            if isCursorOnThisScreen,
+               companionManager.isAdventureModeEnabled,
+               let activeAdventureMission = companionManager.activeAdventureMission,
+               shouldShowAdventureMissionCard {
+                AdventureMissionCardView(
+                    adventureMission: activeAdventureMission,
+                    currentStepIndex: companionManager.adventureMissionCurrentStepIndex
+                )
+                .fixedSize()
+                .position(
+                    x: cursorPosition.x + 10 + 130,
+                    y: cursorPosition.y + 80
+                )
+                .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                .transition(.opacity)
             }
 
             // Navigation pointer bubble — shown when buddy arrives at a detected element.

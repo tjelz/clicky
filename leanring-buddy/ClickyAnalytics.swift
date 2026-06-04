@@ -103,6 +103,27 @@ enum ClickyAnalytics {
         ])
     }
 
+    // MARK: - Adventure Mode
+
+    static func trackAdventureModeEnabled(enabled: Bool) {
+        PostHogSDK.shared.capture("adventure_mode_enabled", properties: [
+            "enabled": enabled
+        ])
+    }
+
+    static func trackAdventureMissionStarted(title: String) {
+        PostHogSDK.shared.capture("adventure_mission_started", properties: [
+            "mission_title": title
+        ])
+    }
+
+    static func trackAdventureMissionStepAdvanced(stepIndex: Int, totalSteps: Int) {
+        PostHogSDK.shared.capture("adventure_mission_step_advanced", properties: [
+            "step_index": stepIndex,
+            "total_steps": totalSteps
+        ])
+    }
+
     // MARK: - Errors
 
     /// An error occurred during the AI response pipeline.

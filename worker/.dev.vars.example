@@ -1,0 +1,15 @@
+# Copy to .dev.vars for local Worker dev: cp .dev.vars.example .dev.vars
+# Then: npx wrangler dev
+# Set ClickyWorkerBaseURL in leanring-buddy/Info.plist to http://localhost:8787
+#
+# Full local dev without API keys (recommended):
+#   Info.plist ClickyMockMode = true  (or Xcode env CLICKY_MOCK_MODE=1)
+# Worker-only HTTP mocks (optional, if ClickyMockMode is false):
+#   MOCK_RESPONSES=true
+
+MOCK_RESPONSES=true
+
+ANTHROPIC_API_KEY=sk-ant-api03-...
+ASSEMBLYAI_API_KEY=...
+ELEVENLABS_API_KEY=...
+ELEVENLABS_VOICE_ID=your-voice-id-here

@@ -37,6 +37,11 @@ enum BuddyTranscriptionProviderFactory {
     }
 
     static func makeDefaultProvider() -> any BuddyTranscriptionProvider {
+        if ClickyMockConfiguration.isMockModeEnabled {
+            print("🎙️ Transcription: using Mock (ClickyMockMode — no AssemblyAI)")
+            return MockTranscriptionProvider()
+        }
+
         let provider = resolveProvider()
         print("🎙️ Transcription: using \(provider.displayName)")
         return provider

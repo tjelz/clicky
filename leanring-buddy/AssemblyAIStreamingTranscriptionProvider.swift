@@ -19,7 +19,9 @@ struct AssemblyAIStreamingTranscriptionProviderError: LocalizedError {
 final class AssemblyAIStreamingTranscriptionProvider: BuddyTranscriptionProvider {
     /// URL for the Cloudflare Worker endpoint that returns a short-lived
     /// AssemblyAI streaming token. The real API key never leaves the server.
-    private static let tokenProxyURL = "https://your-worker-name.your-subdomain.workers.dev/transcribe-token"
+    private static var tokenProxyURL: String {
+        ClickyWorkerConfiguration.transcribeTokenProxyURL
+    }
 
     let displayName = "AssemblyAI"
     let requiresSpeechRecognitionPermission = false
@@ -77,6 +79,12 @@ final class AssemblyAIStreamingTranscriptionProvider: BuddyTranscriptionProvider
               let token = json["token"] as? String else {
             throw AssemblyAIStreamingTranscriptionProviderError(
                 message: "Invalid token response from proxy."
+            )
+        }
+
+        if token.hasPrefix("mock-") {
+            throw AssemblyAIStreamingTranscriptionProviderError(
+                message: "Worker returned a mock AssemblyAI token. Enable ClickyMockMode in Info.plist (boolean true) and rebuild, or disable MOCK_RESPONSES in worker/.dev.vars."
             )
         }
 

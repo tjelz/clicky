@@ -68,16 +68,12 @@ final class CompanionManager: ObservableObject {
     // Response text is now displayed inline on the cursor overlay via
     // streamingResponseText, so no separate response overlay manager is needed.
 
-    /// Base URL for the Cloudflare Worker proxy. All API requests route
-    /// through this so keys never ship in the app binary.
-    private static let workerBaseURL = "https://your-worker-name.your-subdomain.workers.dev"
-
     private lazy var claudeAPI: ClaudeAPI = {
-        return ClaudeAPI(proxyURL: "\(Self.workerBaseURL)/chat", model: selectedModel)
+        return ClaudeAPI(proxyURL: ClickyWorkerConfiguration.chatProxyURL, model: selectedModel)
     }()
 
     private lazy var elevenLabsTTSClient: ElevenLabsTTSClient = {
-        return ElevenLabsTTSClient(proxyURL: "\(Self.workerBaseURL)/tts")
+        return ElevenLabsTTSClient(proxyURL: ClickyWorkerConfiguration.ttsProxyURL)
     }()
 
     /// Conversation history so Claude remembers prior exchanges within a session.
@@ -110,6 +106,15 @@ final class CompanionManager: ObservableObject {
     /// The Claude model used for voice responses. Persisted to UserDefaults.
     @Published var selectedModel: String = UserDefaults.standard.string(forKey: "selectedClaudeModel") ?? "claude-sonnet-4-6"
 
+    /// When enabled, task-like help can be structured as guided missions (StoryStitch prototype).
+    @Published var isAdventureModeEnabled: Bool = UserDefaults.standard.bool(forKey: "isAdventureModeEnabled")
+
+    /// Active mission for the current session, shown on the cursor overlay.
+    @Published private(set) var activeAdventureMission: AdventureMission?
+
+    /// Zero-based index into `activeAdventureMission.steps` for turn-based progress.
+    @Published private(set) var adventureMissionCurrentStepIndex: Int = 0
+
     func setSelectedModel(_ model: String) {
         selectedModel = model
         UserDefaults.standard.set(model, forKey: "selectedClaudeModel")
@@ -122,6 +127,20 @@ final class CompanionManager: ObservableObject {
     @Published var isClickyCursorEnabled: Bool = UserDefaults.standard.object(forKey: "isClickyCursorEnabled") == nil
         ? true
         : UserDefaults.standard.bool(forKey: "isClickyCursorEnabled")
+
+    func setAdventureModeEnabled(_ enabled: Bool) {
+        isAdventureModeEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "isAdventureModeEnabled")
+        if !enabled {
+            clearActiveAdventureMission()
+        }
+        ClickyAnalytics.trackAdventureModeEnabled(enabled: enabled)
+    }
+
+    private func clearActiveAdventureMission() {
+        activeAdventureMission = nil
+        adventureMissionCurrentStepIndex = 0
+    }
 
     func setClickyCursorEnabled(_ enabled: Bool) {
         isClickyCursorEnabled = enabled
@@ -576,6 +595,27 @@ final class CompanionManager: ObservableObject {
     - element is on screen 2 (not where cursor is): "that's over on your other monitor — see the terminal window? [POINT:400,300:terminal:screen2]"
     """
 
+    private static let companionAdventureModePromptAddon = """
+
+    adventure mode (experimental — storystitch):
+    when the user wants help doing something on screen (install, debug, navigate, configure), structure your reply as a short mission. for general knowledge questions or off-screen topics, reply normally with no mission block.
+
+    mission format — put this block first, then a short spoken line, then the [POINT:...] tag as usual:
+    [MISSION]
+    title: short mission name (calm, mission-control tone — not fantasy)
+    objective: one line outcome
+    intro: one or two sentences max, guided assistant tone
+    steps: step one | step two | step three
+    [/MISSION]
+
+    after [/MISSION], write one or two sentences for text-to-speech (lowercase, natural speech, no lists). then append [POINT:...] if pointing helps.
+
+    tone: mission control, calm game layer over real work. never "chosen one" or epic fantasy unless the user clearly wants that.
+
+    continuing a mission: if the user message mentions an in-progress mission, keep the same steps where possible and focus the spoken line on the current step.
+    when the user has finished all steps, do not include a [MISSION] block — wrap up in normal spoken text only.
+    """
+
     // MARK: - AI Response Pipeline
 
     /// Captures a screenshot, sends it along with the transcript to Claude,
@@ -586,6 +626,40 @@ final class CompanionManager: ObservableObject {
     private func sendTranscriptToClaudeWithScreenshot(transcript: String) {
         currentResponseTask?.cancel()
         elevenLabsTTSClient.stopPlayback()
+
+        let previousAdventureMission = activeAdventureMission
+        let previousAdventureStepIndex = adventureMissionCurrentStepIndex
+
+        if isAdventureModeEnabled, activeAdventureMission != nil {
+            let lastStepIndex = max(0, activeAdventureMission!.steps.count - 1)
+            if adventureMissionCurrentStepIndex < lastStepIndex {
+                adventureMissionCurrentStepIndex += 1
+                ClickyAnalytics.trackAdventureMissionStepAdvanced(
+                    stepIndex: adventureMissionCurrentStepIndex,
+                    totalSteps: activeAdventureMission!.steps.count
+                )
+            }
+        }
+
+        if ClickyMockConfiguration.isMockModeEnabled {
+            sendMockCompanionResponse(
+                transcript: transcript,
+                previousAdventureMission: previousAdventureMission,
+                previousAdventureStepIndex: previousAdventureStepIndex
+            )
+            return
+        }
+
+        var userPromptForAPI = transcript
+        if isAdventureModeEnabled, let activeAdventureMission {
+            let stepNumber = adventureMissionCurrentStepIndex + 1
+            let currentStepDescription = activeAdventureMission.steps[adventureMissionCurrentStepIndex]
+            userPromptForAPI = """
+            [adventure mission in progress: \(activeAdventureMission.title), step \(stepNumber) of \(activeAdventureMission.steps.count): \(currentStepDescription)]
+
+            \(transcript)
+            """
+        }
 
         currentResponseTask = Task {
             // Stay in processing (spinner) state — no streaming text displayed
@@ -610,11 +684,15 @@ final class CompanionManager: ObservableObject {
                     (userPlaceholder: entry.userTranscript, assistantResponse: entry.assistantResponse)
                 }
 
+                let systemPromptForRequest = isAdventureModeEnabled
+                    ? Self.companionVoiceResponseSystemPrompt + Self.companionAdventureModePromptAddon
+                    : Self.companionVoiceResponseSystemPrompt
+
                 let (fullResponseText, _) = try await claudeAPI.analyzeImageStreaming(
                     images: labeledImages,
-                    systemPrompt: Self.companionVoiceResponseSystemPrompt,
+                    systemPrompt: systemPromptForRequest,
                     conversationHistory: historyForAPI,
-                    userPrompt: transcript,
+                    userPrompt: userPromptForAPI,
                     onTextChunk: { _ in
                         // No streaming text display — spinner stays until TTS plays
                     }
@@ -622,94 +700,14 @@ final class CompanionManager: ObservableObject {
 
                 guard !Task.isCancelled else { return }
 
-                // Parse the [POINT:...] tag from Claude's response
-                let parseResult = Self.parsePointingCoordinates(from: fullResponseText)
-                let spokenText = parseResult.spokenText
-
-                // Handle element pointing if Claude returned coordinates.
-                // Switch to idle BEFORE setting the location so the triangle
-                // becomes visible and can fly to the target. Without this, the
-                // spinner hides the triangle and the flight animation is invisible.
-                let hasPointCoordinate = parseResult.coordinate != nil
-                if hasPointCoordinate {
-                    voiceState = .idle
-                }
-
-                // Pick the screen capture matching Claude's screen number,
-                // falling back to the cursor screen if not specified.
-                let targetScreenCapture: CompanionScreenCapture? = {
-                    if let screenNumber = parseResult.screenNumber,
-                       screenNumber >= 1 && screenNumber <= screenCaptures.count {
-                        return screenCaptures[screenNumber - 1]
-                    }
-                    return screenCaptures.first(where: { $0.isCursorScreen })
-                }()
-
-                if let pointCoordinate = parseResult.coordinate,
-                   let targetScreenCapture {
-                    // Claude's coordinates are in the screenshot's pixel space
-                    // (top-left origin, e.g. 1280x831). Scale to the display's
-                    // point space (e.g. 1512x982), then convert to AppKit global coords.
-                    let screenshotWidth = CGFloat(targetScreenCapture.screenshotWidthInPixels)
-                    let screenshotHeight = CGFloat(targetScreenCapture.screenshotHeightInPixels)
-                    let displayWidth = CGFloat(targetScreenCapture.displayWidthInPoints)
-                    let displayHeight = CGFloat(targetScreenCapture.displayHeightInPoints)
-                    let displayFrame = targetScreenCapture.displayFrame
-
-                    // Clamp to screenshot coordinate space
-                    let clampedX = max(0, min(pointCoordinate.x, screenshotWidth))
-                    let clampedY = max(0, min(pointCoordinate.y, screenshotHeight))
-
-                    // Scale from screenshot pixels to display points
-                    let displayLocalX = clampedX * (displayWidth / screenshotWidth)
-                    let displayLocalY = clampedY * (displayHeight / screenshotHeight)
-
-                    // Convert from top-left origin (screenshot) to bottom-left origin (AppKit)
-                    let appKitY = displayHeight - displayLocalY
-
-                    // Convert display-local coords to global screen coords
-                    let globalLocation = CGPoint(
-                        x: displayLocalX + displayFrame.origin.x,
-                        y: appKitY + displayFrame.origin.y
-                    )
-
-                    detectedElementScreenLocation = globalLocation
-                    detectedElementDisplayFrame = displayFrame
-                    ClickyAnalytics.trackElementPointed(elementLabel: parseResult.elementLabel)
-                    print("🎯 Element pointing: (\(Int(pointCoordinate.x)), \(Int(pointCoordinate.y))) → \"\(parseResult.elementLabel ?? "element")\"")
-                } else {
-                    print("🎯 Element pointing: \(parseResult.elementLabel ?? "no element")")
-                }
-
-                // Save this exchange to conversation history (with the point tag
-                // stripped so it doesn't confuse future context)
-                conversationHistory.append((
+                await finishCompanionResponsePipeline(
+                    fullResponseText: fullResponseText,
                     userTranscript: transcript,
-                    assistantResponse: spokenText
-                ))
-
-                // Keep only the last 10 exchanges to avoid unbounded context growth
-                if conversationHistory.count > 10 {
-                    conversationHistory.removeFirst(conversationHistory.count - 10)
-                }
-
-                print("🧠 Conversation history: \(conversationHistory.count) exchanges")
-
-                ClickyAnalytics.trackAIResponseReceived(response: spokenText)
-
-                // Play the response via TTS. Keep the spinner (processing state)
-                // until the audio actually starts playing, then switch to responding.
-                if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    do {
-                        try await elevenLabsTTSClient.speakText(spokenText)
-                        // speakText returns after player.play() — audio is now playing
-                        voiceState = .responding
-                    } catch {
-                        ClickyAnalytics.trackTTSError(error: error.localizedDescription)
-                        print("⚠️ ElevenLabs TTS error: \(error)")
-                        speakCreditsErrorFallback()
-                    }
-                }
+                    screenCaptures: screenCaptures,
+                    previousAdventureMission: previousAdventureMission,
+                    previousAdventureStepIndex: previousAdventureStepIndex,
+                    useSystemVoiceForTTS: false
+                )
             } catch is CancellationError {
                 // User spoke again — response was interrupted
             } catch {
@@ -723,6 +721,159 @@ final class CompanionManager: ObservableObject {
                 scheduleTransientHideIfNeeded()
             }
         }
+    }
+
+    /// Local dev path — no Claude, screenshots optional, macOS voice for TTS.
+    private func sendMockCompanionResponse(
+        transcript: String,
+        previousAdventureMission: AdventureMission?,
+        previousAdventureStepIndex: Int
+    ) {
+        let resolvedTranscript = ClickyMockResponses.mockTranscript(fallbackWhenEmpty: transcript)
+
+        currentResponseTask = Task {
+            voiceState = .processing
+            print("🧪 Clicky mock mode: simulating AI response (no API keys)")
+
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+
+            let fullResponseText = ClickyMockResponses.claudeResponseText(
+                userTranscript: resolvedTranscript,
+                includeAdventureMission: isAdventureModeEnabled
+                    && ClickyMockResponses.looksTaskLike(resolvedTranscript)
+            )
+
+            await finishCompanionResponsePipeline(
+                fullResponseText: fullResponseText,
+                userTranscript: resolvedTranscript,
+                screenCaptures: [],
+                previousAdventureMission: previousAdventureMission,
+                previousAdventureStepIndex: previousAdventureStepIndex,
+                useSystemVoiceForTTS: true
+            )
+
+            if !Task.isCancelled {
+                voiceState = .idle
+                scheduleTransientHideIfNeeded()
+            }
+        }
+    }
+
+    private func finishCompanionResponsePipeline(
+        fullResponseText: String,
+        userTranscript: String,
+        screenCaptures: [CompanionScreenCapture],
+        previousAdventureMission: AdventureMission?,
+        previousAdventureStepIndex: Int,
+        useSystemVoiceForTTS: Bool
+    ) async {
+        let missionParseResult = AdventureMissionParser.parse(fullResponseText)
+        let parseResult = Self.parsePointingCoordinates(from: missionParseResult.textWithMissionBlockRemoved)
+
+        let spokenText: String
+        if isAdventureModeEnabled {
+            spokenText = AdventureMissionGenerator.spokenTextForTTS(
+                missionParseResult: missionParseResult,
+                activeMission: activeAdventureMission,
+                currentStepIndex: adventureMissionCurrentStepIndex,
+                pointingSpokenText: parseResult.spokenText
+            )
+        } else {
+            spokenText = parseResult.spokenText
+        }
+
+        if isAdventureModeEnabled {
+            if let parsedMission = missionParseResult.mission {
+                activeAdventureMission = AdventureMissionGenerator.missionWithCurrentStepIndex(
+                    parsedMission: parsedMission,
+                    currentStepIndex: adventureMissionCurrentStepIndex
+                )
+                if previousAdventureMission == nil {
+                    ClickyAnalytics.trackAdventureMissionStarted(title: parsedMission.title)
+                }
+            } else if AdventureMissionGenerator.shouldClearMissionAfterResponse(
+                previousMission: previousAdventureMission,
+                previousStepIndex: previousAdventureStepIndex,
+                newMissionFromParser: nil
+            ) {
+                clearActiveAdventureMission()
+            }
+        }
+
+        let hasPointCoordinate = parseResult.coordinate != nil
+        if hasPointCoordinate {
+            voiceState = .idle
+        }
+
+        let targetScreenCapture: CompanionScreenCapture? = {
+            if let screenNumber = parseResult.screenNumber,
+               screenNumber >= 1 && screenNumber <= screenCaptures.count {
+                return screenCaptures[screenNumber - 1]
+            }
+            return screenCaptures.first(where: { $0.isCursorScreen })
+        }()
+
+        if let pointCoordinate = parseResult.coordinate,
+           let targetScreenCapture {
+            let screenshotWidth = CGFloat(targetScreenCapture.screenshotWidthInPixels)
+            let screenshotHeight = CGFloat(targetScreenCapture.screenshotHeightInPixels)
+            let displayWidth = CGFloat(targetScreenCapture.displayWidthInPoints)
+            let displayHeight = CGFloat(targetScreenCapture.displayHeightInPoints)
+            let displayFrame = targetScreenCapture.displayFrame
+
+            let clampedX = max(0, min(pointCoordinate.x, screenshotWidth))
+            let clampedY = max(0, min(pointCoordinate.y, screenshotHeight))
+
+            let displayLocalX = clampedX * (displayWidth / screenshotWidth)
+            let displayLocalY = clampedY * (displayHeight / screenshotHeight)
+            let appKitY = displayHeight - displayLocalY
+
+            let globalLocation = CGPoint(
+                x: displayLocalX + displayFrame.origin.x,
+                y: appKitY + displayFrame.origin.y
+            )
+
+            detectedElementScreenLocation = globalLocation
+            detectedElementDisplayFrame = displayFrame
+            ClickyAnalytics.trackElementPointed(elementLabel: parseResult.elementLabel)
+        }
+
+        let assistantHistoryText = AdventureMissionParser.assistantTextForConversationHistory(
+            missionParseResult: missionParseResult,
+            pointingSpokenText: parseResult.spokenText
+        )
+        conversationHistory.append((
+            userTranscript: userTranscript,
+            assistantResponse: assistantHistoryText
+        ))
+
+        if conversationHistory.count > 10 {
+            conversationHistory.removeFirst(conversationHistory.count - 10)
+        }
+
+        ClickyAnalytics.trackAIResponseReceived(response: spokenText)
+
+        if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if useSystemVoiceForTTS {
+                speakWithSystemVoice(spokenText)
+            } else {
+                do {
+                    try await elevenLabsTTSClient.speakText(spokenText)
+                    voiceState = .responding
+                } catch {
+                    ClickyAnalytics.trackTTSError(error: error.localizedDescription)
+                    print("⚠️ ElevenLabs TTS error: \(error)")
+                    speakWithSystemVoice(spokenText)
+                }
+            }
+        }
+    }
+
+    private func speakWithSystemVoice(_ text: String) {
+        let synthesizer = NSSpeechSynthesizer()
+        synthesizer.startSpeaking(text)
+        voiceState = .responding
     }
 
     /// If the cursor is in transient mode (user toggled "Show Clicky" off),
@@ -759,10 +910,7 @@ final class CompanionManager: ObservableObject {
     /// credits run out. Uses NSSpeechSynthesizer so it works even when
     /// ElevenLabs is down.
     private func speakCreditsErrorFallback() {
-        let utterance = "I'm all out of credits. Please DM Farza and tell him to bring me back to life."
-        let synthesizer = NSSpeechSynthesizer()
-        synthesizer.startSpeaking(utterance)
-        voiceState = .responding
+        speakWithSystemVoice("I'm all out of credits. Please DM Farza and tell him to bring me back to life.")
     }
 
     // MARK: - Point Tag Parsing

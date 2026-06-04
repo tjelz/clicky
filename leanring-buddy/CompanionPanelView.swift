@@ -25,12 +25,42 @@ struct CompanionPanelView: View {
                 .padding(.top, 16)
                 .padding(.horizontal, 16)
 
+            if ClickyMockConfiguration.isMockModeEnabled {
+                Spacer()
+                    .frame(height: 12)
+
+                mockModeBanner
+                    .padding(.horizontal, 16)
+            }
+
             if companionManager.hasCompletedOnboarding && companionManager.allPermissionsGranted {
                 Spacer()
                     .frame(height: 12)
 
                 modelPickerRow
                     .padding(.horizontal, 16)
+
+                Spacer()
+                    .frame(height: 12)
+
+                adventureModeToggleRow
+                    .padding(.horizontal, 16)
+
+                if companionManager.isAdventureModeEnabled {
+                    Spacer()
+                        .frame(height: 8)
+
+                    adventureModeHintRow
+                        .padding(.horizontal, 16)
+                }
+
+                if let activeAdventureMission = companionManager.activeAdventureMission {
+                    Spacer()
+                        .frame(height: 8)
+
+                    activeAdventureMissionStatusRow(activeAdventureMission: activeAdventureMission)
+                        .padding(.horizontal, 16)
+                }
             }
 
             if !companionManager.allPermissionsGranted {
@@ -597,6 +627,77 @@ struct CompanionPanelView: View {
     }
 
     // MARK: - Model Picker
+
+    private var mockModeBanner: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Mock mode")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(DS.Colors.warning)
+
+            Text("No Anthropic / AssemblyAI / ElevenLabs calls. Hold Control + Option to try the StoryStitch tutorial mission.")
+                .font(.system(size: 10, weight: .regular))
+                .foregroundColor(DS.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
+                .fill(DS.Colors.warning.opacity(0.12))
+        )
+    }
+
+    private var adventureModeHintRow: some View {
+        Text("Adventure on — first ask starts a mission. Each new Control + Option press advances to the next step (up to the last).")
+            .font(.system(size: 10, weight: .regular))
+            .foregroundColor(DS.Colors.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func activeAdventureMissionStatusRow(activeAdventureMission: AdventureMission) -> some View {
+        let stepNumber = companionManager.adventureMissionCurrentStepIndex + 1
+        let totalSteps = max(1, activeAdventureMission.steps.count)
+
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(DS.Colors.accent)
+                .frame(width: 6, height: 6)
+
+            Text("Mission: \(activeAdventureMission.title) — step \(stepNumber) of \(totalSteps)")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(DS.Colors.textSecondary)
+                .lineLimit(2)
+        }
+    }
+
+    private var adventureModeToggleRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Adventure Mode")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+
+                Text("Guided missions for on-screen tasks")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary)
+
+                Text("StoryStitch prototype")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundColor(DS.Colors.textTertiary.opacity(0.8))
+            }
+
+            Spacer()
+
+            Toggle("", isOn: Binding(
+                get: { companionManager.isAdventureModeEnabled },
+                set: { companionManager.setAdventureModeEnabled($0) }
+            ))
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .pointerCursor()
+        }
+        .padding(.vertical, 4)
+    }
 
     private var modelPickerRow: some View {
         HStack {

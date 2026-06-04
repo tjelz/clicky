@@ -8,6 +8,27 @@
 import Foundation
 
 enum AppBundleConfiguration {
+    /// Reads Info.plist booleans (`<true/>` / `<false/>`) and string forms like `"true"`.
+    static func boolValue(forKey key: String) -> Bool? {
+        if let value = Bundle.main.object(forInfoDictionaryKey: key) as? Bool {
+            return value
+        }
+        if let number = Bundle.main.object(forInfoDictionaryKey: key) as? NSNumber {
+            return number.boolValue
+        }
+        if let stringValue = stringValue(forKey: key)?.lowercased() {
+            switch stringValue {
+            case "1", "true", "yes", "on":
+                return true
+            case "0", "false", "no", "off":
+                return false
+            default:
+                return nil
+            }
+        }
+        return nil
+    }
+
     static func stringValue(forKey key: String) -> String? {
         if let value = Bundle.main.object(forInfoDictionaryKey: key) as? String {
             let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)

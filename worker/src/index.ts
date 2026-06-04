@@ -9,11 +9,19 @@
  *   POST /tts   → ElevenLabs TTS API
  */
 
+import {
+  isMockResponsesEnabled,
+  mockChatStreamingResponse,
+  mockTranscribeTokenResponse,
+  mockTTSResponse,
+} from "./mock";
+
 interface Env {
   ANTHROPIC_API_KEY: string;
   ELEVENLABS_API_KEY: string;
   ELEVENLABS_VOICE_ID: string;
   ASSEMBLYAI_API_KEY: string;
+  MOCK_RESPONSES?: string;
 }
 
 export default {
@@ -49,6 +57,10 @@ export default {
 };
 
 async function handleChat(request: Request, env: Env): Promise<Response> {
+  if (isMockResponsesEnabled(env)) {
+    return mockChatStreamingResponse(request);
+  }
+
   const body = await request.text();
 
   const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -80,6 +92,10 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
 }
 
 async function handleTranscribeToken(env: Env): Promise<Response> {
+  if (isMockResponsesEnabled(env)) {
+    return mockTranscribeTokenResponse();
+  }
+
   const response = await fetch(
     "https://streaming.assemblyai.com/v3/token?expires_in_seconds=480",
     {
@@ -107,6 +123,10 @@ async function handleTranscribeToken(env: Env): Promise<Response> {
 }
 
 async function handleTTS(request: Request, env: Env): Promise<Response> {
+  if (isMockResponsesEnabled(env)) {
+    return mockTTSResponse();
+  }
+
   const body = await request.text();
   const voiceId = env.ELEVENLABS_VOICE_ID;
 
