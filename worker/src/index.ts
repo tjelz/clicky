@@ -7,6 +7,15 @@
  * Routes:
  *   POST /chat  → Anthropic Messages API (streaming)
  *   POST /tts   → ElevenLabs TTS API
+ *   POST /transcribe-token → AssemblyAI temporary streaming token
+ *
+ * Security:
+ *   - All routes require a shared secret via the Authorization header.
+ *     Set the WORKER_AUTH_SECRET secret in wrangler to enable.
+ *     When unset, auth is bypassed (local dev / migration convenience).
+ *   - Request bodies are size-limited to prevent abuse.
+ *   - JSON payloads are parsed and validated before forwarding.
+ *   - Error responses never leak internal details to callers.
  */
 
 interface Env {
@@ -14,6 +23,74 @@ interface Env {
   ELEVENLABS_API_KEY: string;
   ELEVENLABS_VOICE_ID: string;
   ASSEMBLYAI_API_KEY: string;
+  WORKER_AUTH_SECRET?: string;
+}
+
+// 10 MB — generous enough for multi-image Claude payloads, small enough to
+// prevent abuse. Cloudflare Workers have a 100 MB limit on the free plan,
+// so this is well within bounds.
+const MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Validates the Authorization header against the shared secret.
+ * Returns null if the request is authorized, or an error Response if not.
+ * When WORKER_AUTH_SECRET is not configured, auth is bypassed so existing
+ * deployments continue working until the secret is added.
+ */
+function authenticateRequest(request: Request, env: Env): Response | null {
+  const expectedSecret = env.WORKER_AUTH_SECRET;
+  if (!expectedSecret) {
+    // No secret configured — skip auth (logs a warning server-side)
+    console.warn("WORKER_AUTH_SECRET is not set — all requests are unauthenticated");
+    return null;
+  }
+
+  const authHeader = request.headers.get("Authorization") ?? "";
+  const providedToken = authHeader.startsWith("Bearer ")
+    ? authHeader.slice("Bearer ".length)
+    : "";
+
+  if (!providedToken || providedToken !== expectedSecret) {
+    return new Response(
+      JSON.stringify({ error: "Unauthorized" }),
+      { status: 401, headers: { "content-type": "application/json" } }
+    );
+  }
+
+  return null;
+}
+
+/**
+ * Reads and size-checks the request body. Returns null with an error
+ * Response if the body exceeds the limit.
+ */
+async function readRequestBodyWithSizeLimit(
+  request: Request,
+  maxBytes: number
+): Promise<{ body: string; error: null } | { body: null; error: Response }> {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength && parseInt(contentLength, 10) > maxBytes) {
+    return {
+      body: null,
+      error: new Response(
+        JSON.stringify({ error: "Request body too large" }),
+        { status: 413, headers: { "content-type": "application/json" } }
+      ),
+    };
+  }
+
+  const body = await request.text();
+  if (body.length > maxBytes) {
+    return {
+      body: null,
+      error: new Response(
+        JSON.stringify({ error: "Request body too large" }),
+        { status: 413, headers: { "content-type": "application/json" } }
+      ),
+    };
+  }
+
+  return { body, error: null };
 }
 
 export default {
@@ -23,6 +100,10 @@ export default {
     if (request.method !== "POST") {
       return new Response("Method not allowed", { status: 405 });
     }
+
+    // Authenticate every request
+    const authError = authenticateRequest(request, env);
+    if (authError) return authError;
 
     try {
       if (url.pathname === "/chat") {
@@ -38,8 +119,9 @@ export default {
       }
     } catch (error) {
       console.error(`[${url.pathname}] Unhandled error:`, error);
+      // Return a generic message — never expose internal error details
       return new Response(
-        JSON.stringify({ error: String(error) }),
+        JSON.stringify({ error: "Internal server error" }),
         { status: 500, headers: { "content-type": "application/json" } }
       );
     }
@@ -49,7 +131,18 @@ export default {
 };
 
 async function handleChat(request: Request, env: Env): Promise<Response> {
-  const body = await request.text();
+  const { body, error } = await readRequestBodyWithSizeLimit(request, MAX_REQUEST_BODY_BYTES);
+  if (error) return error;
+
+  // Validate that the body is well-formed JSON before forwarding
+  try {
+    JSON.parse(body);
+  } catch {
+    return new Response(
+      JSON.stringify({ error: "Invalid JSON in request body" }),
+      { status: 400, headers: { "content-type": "application/json" } }
+    );
+  }
 
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -107,7 +200,19 @@ async function handleTranscribeToken(env: Env): Promise<Response> {
 }
 
 async function handleTTS(request: Request, env: Env): Promise<Response> {
-  const body = await request.text();
+  const { body, error } = await readRequestBodyWithSizeLimit(request, MAX_REQUEST_BODY_BYTES);
+  if (error) return error;
+
+  // Validate that the body is well-formed JSON before forwarding
+  try {
+    JSON.parse(body);
+  } catch {
+    return new Response(
+      JSON.stringify({ error: "Invalid JSON in request body" }),
+      { status: 400, headers: { "content-type": "application/json" } }
+    );
+  }
+
   const voiceId = env.ELEVENLABS_VOICE_ID;
 
   const response = await fetch(
