@@ -29,7 +29,7 @@ class ElementLocationDetector {
     /// We pick the one closest to the actual display aspect ratio to avoid distortion.
     /// Higher resolutions get downsampled by the API and degrade precision, so these
     /// are intentionally small.
-    private static let supportedComputerUseResolutions: [(width: Int, height: Int, aspectRatio: Double)] = [
+    static let supportedComputerUseResolutions: [(width: Int, height: Int, aspectRatio: Double)] = [
         (1024, 768,  1024.0 / 768.0),  // 4:3   = 1.333 (legacy displays)
         (1280, 800,  1280.0 / 800.0),  // 16:10  = 1.600 (MacBook Air, MacBook Pro, most Macs)
         (1366, 768,  1366.0 / 768.0)   // ~16:9  = 1.779 (external monitors, ultrawide fallback)
@@ -122,7 +122,7 @@ class ElementLocationDetector {
 
     /// Picks the Anthropic-recommended Computer Use resolution whose aspect ratio
     /// is closest to the actual display, minimizing image distortion.
-    private func bestComputerUseResolution(
+    func bestComputerUseResolution(
         forDisplayWidth displayWidth: Int,
         displayHeight: Int
     ) -> (width: Int, height: Int) {
@@ -235,7 +235,7 @@ class ElementLocationDetector {
     /// Parses the Computer Use API response to extract click coordinates.
     /// Claude returns a `tool_use` content block with `{"action": "left_click", "coordinate": [x, y]}`.
     /// If Claude returns text instead (no element found), returns nil.
-    private func parseCoordinateFromResponse(data: Data) -> CGPoint? {
+    func parseCoordinateFromResponse(data: Data) -> CGPoint? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let contentBlocks = json["content"] as? [[String: Any]] else {
             print("⚠️ ElementLocationDetector: could not parse response JSON")
@@ -322,7 +322,7 @@ class ElementLocationDetector {
     }
 
     /// Detects MIME type by inspecting the first bytes of image data.
-    private func detectImageMediaType(for imageData: Data) -> String {
+    func detectImageMediaType(for imageData: Data) -> String {
         if imageData.count >= 4 {
             let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
             let firstFourBytes = [UInt8](imageData.prefix(4))

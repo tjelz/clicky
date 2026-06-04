@@ -10,6 +10,8 @@ import Testing
 
 struct leanring_buddyTests {
 
+    // MARK: - permissionRequestPresentationDestination
+
     @Test func firstPermissionRequestUsesSystemPromptOnly() async throws {
         let presentationDestination = WindowPositionManager.permissionRequestPresentationDestination(
             hasPermissionNow: false,
@@ -28,9 +30,56 @@ struct leanring_buddyTests {
         #expect(presentationDestination == .systemSettings)
     }
 
+    @Test func alreadyGrantedPermissionSkipsPromptAndSettings() async throws {
+        let presentationDestination = WindowPositionManager.permissionRequestPresentationDestination(
+            hasPermissionNow: true,
+            hasAttemptedSystemPrompt: false
+        )
+
+        #expect(presentationDestination == .alreadyGranted)
+    }
+
+    @Test func alreadyGrantedPermissionSkipsEvenAfterPriorSystemPromptAttempt() async throws {
+        let presentationDestination = WindowPositionManager.permissionRequestPresentationDestination(
+            hasPermissionNow: true,
+            hasAttemptedSystemPrompt: true
+        )
+
+        #expect(presentationDestination == .alreadyGranted)
+    }
+
+    // MARK: - shouldTreatScreenRecordingPermissionAsGrantedForSessionLaunch
+
     @Test func knownGrantedScreenRecordingPermissionSkipsTheGate() async throws {
         let shouldTreatPermissionAsGranted = WindowPositionManager.shouldTreatScreenRecordingPermissionAsGrantedForSessionLaunch(
             hasScreenRecordingPermissionNow: false,
+            hasPreviouslyConfirmedScreenRecordingPermission: true
+        )
+
+        #expect(shouldTreatPermissionAsGranted)
+    }
+
+    @Test func currentlyGrantedScreenRecordingPermissionSkipsTheGate() async throws {
+        let shouldTreatPermissionAsGranted = WindowPositionManager.shouldTreatScreenRecordingPermissionAsGrantedForSessionLaunch(
+            hasScreenRecordingPermissionNow: true,
+            hasPreviouslyConfirmedScreenRecordingPermission: false
+        )
+
+        #expect(shouldTreatPermissionAsGranted)
+    }
+
+    @Test func neverGrantedScreenRecordingPermissionShowsTheGate() async throws {
+        let shouldTreatPermissionAsGranted = WindowPositionManager.shouldTreatScreenRecordingPermissionAsGrantedForSessionLaunch(
+            hasScreenRecordingPermissionNow: false,
+            hasPreviouslyConfirmedScreenRecordingPermission: false
+        )
+
+        #expect(!shouldTreatPermissionAsGranted)
+    }
+
+    @Test func bothCurrentAndPreviousGrantedScreenRecordingPermissionSkipsTheGate() async throws {
+        let shouldTreatPermissionAsGranted = WindowPositionManager.shouldTreatScreenRecordingPermissionAsGrantedForSessionLaunch(
+            hasScreenRecordingPermissionNow: true,
             hasPreviouslyConfirmedScreenRecordingPermission: true
         )
 

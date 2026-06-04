@@ -48,7 +48,7 @@ class ClaudeAPI {
     /// Screen captures from ScreenCaptureKit are JPEG, but pasted images from the
     /// clipboard are PNG. The API rejects requests where the declared media_type
     /// doesn't match the actual image format.
-    private func detectImageMediaType(for imageData: Data) -> String {
+    func detectImageMediaType(for imageData: Data) -> String {
         // PNG files start with the 8-byte signature: 89 50 4E 47 0D 0A 1A 0A
         if imageData.count >= 4 {
             let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
