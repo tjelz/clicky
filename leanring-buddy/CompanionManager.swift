@@ -164,11 +164,19 @@ final class CompanionManager: ObservableObject {
 
         // Submit to FormSpark
         Task {
-            var request = URLRequest(url: URL(string: "https://submit-form.com/RWbGJxmIs")!)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try? JSONSerialization.data(withJSONObject: ["email": trimmedEmail])
-            _ = try? await URLSession.shared.data(for: request)
+            do {
+                var request = URLRequest(url: URL(string: "https://submit-form.com/RWbGJxmIs")!)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: ["email": trimmedEmail])
+                let (_, response) = try await URLSession.shared.data(for: request)
+                if let httpResponse = response as? HTTPURLResponse,
+                   !(200...299).contains(httpResponse.statusCode) {
+                    print("⚠️ Email submission failed with HTTP \(httpResponse.statusCode)")
+                }
+            } catch {
+                print("⚠️ Email submission failed: \(error.localizedDescription)")
+            }
         }
     }
 

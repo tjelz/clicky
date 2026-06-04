@@ -188,9 +188,14 @@ class ClaudeAPI {
             // End of stream marker
             guard jsonString != "[DONE]" else { break }
 
-            guard let jsonData = jsonString.data(using: .utf8),
-                  let eventPayload = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+            guard let jsonData = jsonString.data(using: .utf8) else {
+                print("⚠️ ClaudeAPI: SSE event could not be encoded to UTF-8 data")
+                continue
+            }
+
+            guard let eventPayload = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
                   let eventType = eventPayload["type"] as? String else {
+                print("⚠️ ClaudeAPI: could not parse SSE event JSON: \(jsonString.prefix(200))")
                 continue
             }
 

@@ -288,7 +288,11 @@ private final class OpenAIAudioTranscriptionSession: BuddyStreamingTranscription
 
 private extension Data {
     mutating func appendString(_ string: String) {
-        append(string.data(using: .utf8)!)
+        guard let stringData = string.data(using: .utf8) else {
+            print("⚠️ OpenAI multipart: failed to encode string as UTF-8: \(string.prefix(100))")
+            return
+        }
+        append(stringData)
     }
 
     mutating func appendMultipartFormField(

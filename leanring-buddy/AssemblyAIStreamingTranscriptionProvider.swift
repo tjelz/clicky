@@ -376,6 +376,7 @@ private final class AssemblyAIStreamingTranscriptionSession: NSObject, BuddyStre
     private func sendJSONMessage(_ payload: [String: Any]) {
         guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
               let jsonString = String(data: jsonData, encoding: .utf8) else {
+            print("[AssemblyAI] ⚠️ Failed to serialize WebSocket message: \(payload["type"] ?? "unknown")")
             return
         }
 

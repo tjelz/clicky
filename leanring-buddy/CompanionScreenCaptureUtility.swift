@@ -98,6 +98,7 @@ enum CompanionScreenCaptureUtility {
 
             guard let jpegData = NSBitmapImageRep(cgImage: cgImage)
                     .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
+                print("⚠️ CompanionScreenCapture: JPEG conversion failed for display \(displayIndex + 1)")
                 continue
             }
 
